@@ -7,16 +7,30 @@ if (is_logged_in()) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
-    $username = trim($_POST['username'] ?? '');
-    $password = $_POST['password'] ?? '';
+    $identifier = trim($_POST['identifier'] ?? '');
+    $password   = $_POST['password'] ?? '';
 
-    if ($username === '' || $password === '') {
-        flash('error', 'Please enter both username and password.');
-    } elseif (attempt_login($username, $password)) {
-        flash('success', 'Welcome back!');
-        redirect('dashboard.php');
+    if ($identifier === '' || $password === '') {
+        flash('error', 'Please enter your email/username and password.');
     } else {
-        flash('error', 'Invalid credentials or your account is inactive.');
+        $result = attempt_login($identifier, $password);
+        switch ($result) {
+            case 'ok':
+                flash('success', 'Welcome back!');
+                redirect('dashboard.php');
+                break;
+            case 'pending':
+                flash('error', 'Your account is still awaiting approval (Secretary → Kagawad → Captain). You will be notified once your account is fully approved.');
+                break;
+            case 'rejected':
+                flash('error', 'Your account application was rejected. Please contact the Barangay office.');
+                break;
+            case 'suspended':
+                flash('error', 'This account is suspended. Please contact the administrator.');
+                break;
+            default:
+                flash('error', 'Invalid credentials. Please try again.');
+        }
     }
 }
 ?>
@@ -26,6 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Sign in · <?= e(APP_NAME) ?></title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
       tailwind.config = { theme: { extend: { colors: { brand: {50:'#eff6ff',100:'#dbeafe',200:'#bfdbfe',300:'#93c5fd',400:'#60a5fa',500:'#3b82f6',600:'#2563eb',700:'#1d4ed8',800:'#1e40af',900:'#1e3a8a'} }, fontFamily: { sans: ['Inter','ui-sans-serif','system-ui'] } } } }
@@ -36,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <style>body { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }</style>
 </head>
 <body class="min-h-screen bg-slate-50 flex">
-<!-- LEFT: branding panel (hidden on small) -->
+<!-- LEFT: branding panel -->
 <div class="hidden lg:flex lg:w-1/2 relative overflow-hidden bg-gradient-to-br from-brand-700 via-brand-800 to-indigo-900 text-white">
     <div class="absolute -top-24 -right-24 w-96 h-96 rounded-full bg-white/10 blur-3xl"></div>
     <div class="absolute -bottom-32 -left-24 w-[28rem] h-[28rem] rounded-full bg-indigo-400/30 blur-3xl"></div>
@@ -47,9 +62,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       </a>
       <div>
         <h2 class="text-4xl font-black leading-tight">Welcome back to<br>your barangay portal.</h2>
-        <p class="mt-4 text-blue-100/90 text-lg max-w-md">Manage requests, post announcements, and connect with the community — all in one place.</p>
+        <p class="mt-4 text-blue-100/90 text-lg max-w-md">Manage requests, file complaints, book appointments, and connect with the community — all in one place.</p>
         <div class="mt-8 grid grid-cols-2 gap-4 max-w-md">
-          <?php foreach ([['file-text','Documents'],['megaphone','Announcements'],['users-round','Directory'],['shield-check','Secure']] as [$i,$t]): ?>
+          <?php foreach ([['file-text','Documents'],['scale','Complaints'],['calendar-check','Appointments'],['shield-check','Secure']] as [$i,$t]): ?>
             <div class="flex items-center gap-2 text-sm text-blue-100/90"><i class="lucide lucide-<?= e($i) ?>"></i> <?= e($t) ?></div>
           <?php endforeach; ?>
         </div>
@@ -67,31 +82,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </a>
     <div class="bg-white rounded-2xl shadow-xl border border-slate-200 p-8">
         <h1 class="text-2xl font-black text-slate-900">Sign in to your account</h1>
-        <p class="text-slate-500 text-sm mt-1">Continue to your dashboard.</p>
+        <p class="text-slate-500 text-sm mt-1">Use your registered email address.</p>
 
         <?= render_flash() ?>
 
-        <form method="post" class="mt-6 space-y-4" autocomplete="off">
+        <form method="post" class="mt-6 space-y-4" autocomplete="off" novalidate>
             <?= csrf_field() ?>
             <div>
-                <label class="block text-sm font-medium text-slate-700 mb-1">Username</label>
+                <label class="block text-sm font-medium text-slate-700 mb-1">Email <span class="text-slate-400 font-normal">(or admin username)</span></label>
                 <div class="relative">
-                    <i class="lucide lucide-user absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
-                    <input name="username" type="text" required autofocus
-                           value="<?= e($_POST['username'] ?? '') ?>"
-                           class="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 focus:border-brand-500">
+                    <i class="lucide lucide-mail absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                    <input name="identifier" type="text" required autofocus
+                           value="<?= e($_POST['identifier'] ?? '') ?>"
+                           class="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 focus:border-brand-500"
+                           placeholder="name@example.com">
                 </div>
             </div>
             <div>
                 <div class="flex items-center justify-between mb-1">
                   <label class="block text-sm font-medium text-slate-700">Password</label>
-                  <span class="text-xs text-slate-400">at least 6 characters</span>
                 </div>
                 <div class="relative">
                     <i class="lucide lucide-lock absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
-                    <input name="password" type="password" required
+                    <input id="loginPw" name="password" type="password" required
                            class="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 focus:border-brand-500">
-                    <button type="button" onclick="const i=this.previousElementSibling;i.type=i.type==='password'?'text':'password';"
+                    <button type="button" id="loginPwToggle"
                             class="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-slate-700">
                         <i class="lucide lucide-eye"></i>
                     </button>
@@ -116,5 +131,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
   </div>
 </div>
+
+<script>
+document.getElementById('loginPwToggle').addEventListener('click', function () {
+  const f = document.getElementById('loginPw');
+  f.type = f.type === 'password' ? 'text' : 'password';
+  this.innerHTML = '<i class="lucide ' + (f.type === 'password' ? 'lucide-eye' : 'lucide-eye-off') + '"></i>';
+});
+</script>
 </body>
 </html>

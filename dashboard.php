@@ -269,6 +269,8 @@ function stat_card_modern(string $label, $value, string $icon, array $theme, ?st
             default:
               $qa = [
                 ['documents.php?new=1','Request a document','file-text'],
+                ['complaints.php','File a complaint','scale'],
+                ['appointments.php','Book an appointment','calendar-check'],
                 ['directory.php?new=1','Promote your skills','user-plus'],
                 ['business.php?new=1','List your business','store'],
                 ['messages.php','Check messages','message-circle'],

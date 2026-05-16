@@ -2,11 +2,42 @@
 require_once __DIR__ . '/includes/auth.php';
 $pdo = db();
 
+// Public search (q)
+$publicSearch = trim($_GET['q'] ?? '');
+$searchResults = [];
+if ($publicSearch !== '') {
+    $kw = "%$publicSearch%";
+    // Approved skills/services
+    $st = $pdo->prepare(
+        'SELECT id, post_type AS type, title, content AS detail, category
+           FROM directory_posts
+          WHERE approval_status = "approved"
+            AND (title LIKE :q OR content LIKE :q OR category LIKE :q OR skills LIKE :q)
+          ORDER BY is_featured DESC, created_at DESC LIMIT 10'
+    );
+    $st->execute([':q'=>$kw]);
+    foreach ($st as $r) $searchResults[] = $r + ['kind'=>'directory'];
+    // Approved businesses
+    $st = $pdo->prepare(
+        'SELECT id, "business" AS type, business_name AS title, description AS detail, category
+           FROM business_listings
+          WHERE approval_status = "approved"
+            AND (business_name LIKE :q OR description LIKE :q OR category LIKE :q)
+          ORDER BY created_at DESC LIMIT 10'
+    );
+    $st->execute([':q'=>$kw]);
+    foreach ($st as $r) $searchResults[] = $r + ['kind'=>'business'];
+    // Announcements
+    $st = $pdo->prepare('SELECT id, "announcement" AS type, title, content AS detail, NULL AS category FROM announcements WHERE title LIKE :q OR content LIKE :q ORDER BY created_at DESC LIMIT 10');
+    $st->execute([':q'=>$kw]);
+    foreach ($st as $r) $searchResults[] = $r + ['kind'=>'announcement'];
+}
+
 // Live counters for the hero strip
 $counts = [
     'residents'    => (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role='resident'")->fetchColumn(),
-    'businesses'   => (int)$pdo->query('SELECT COUNT(*) FROM business_listings')->fetchColumn(),
-    'requests'     => (int)$pdo->query("SELECT COUNT(*) FROM document_requests WHERE status='approved'")->fetchColumn(),
+    'businesses'   => (int)$pdo->query("SELECT COUNT(*) FROM business_listings WHERE approval_status='approved'")->fetchColumn(),
+    'requests'     => (int)$pdo->query("SELECT COUNT(*) FROM document_requests WHERE status IN ('approved','ready_for_pickup','claimed')")->fetchColumn(),
     'announcements'=> (int)$pdo->query('SELECT COUNT(*) FROM announcements')->fetchColumn(),
 ];
 
@@ -15,6 +46,28 @@ $latestAnn = $pdo->query(
     'SELECT a.*, u.full_name, u.role FROM announcements a
      JOIN users u ON u.id = a.user_id
      ORDER BY a.is_pinned DESC, a.created_at DESC LIMIT 3'
+)->fetchAll();
+
+// Approved skills / services preview (max 6)
+$approvedSkills = $pdo->query(
+    'SELECT d.id, d.post_type, d.title, d.content, d.category, d.custom_category, d.image_path,
+            u.full_name AS author, u.id AS author_id
+       FROM directory_posts d
+       JOIN users u ON u.id = d.user_id
+      WHERE d.approval_status = "approved"
+      ORDER BY d.is_featured DESC, d.created_at DESC
+      LIMIT 6'
+)->fetchAll();
+
+// Approved business preview (max 6)
+$approvedBiz = $pdo->query(
+    'SELECT b.id, b.business_name, b.description, b.category, b.address, b.image_path,
+            u.full_name AS owner, u.id AS owner_id
+       FROM business_listings b
+       JOIN users u ON u.id = b.user_id
+      WHERE b.approval_status = "approved"
+      ORDER BY b.created_at DESC
+      LIMIT 6'
 )->fetchAll();
 
 $user = current_user();
@@ -121,16 +174,29 @@ $user = current_user();
         announcements, and report incidents — all in one secure, mobile-friendly portal
         made for our residents and officials.
       </p>
-      <div class="mt-8 flex flex-wrap gap-3">
-        <a href="<?= url('register.php') ?>" class="group inline-flex items-center gap-2 rounded-xl bg-brand-600 px-6 py-3.5 text-white font-semibold hover:bg-brand-700 shadow-lg shadow-brand-500/30 transition-transform hover:-translate-y-0.5">
+      <!-- Public search bar -->
+      <form method="get" action="#search" class="mt-8 flex items-center bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden max-w-xl">
+        <i class="lucide lucide-search text-slate-400 ml-4"></i>
+        <input name="q" value="<?= e($publicSearch) ?>" placeholder="Search services, businesses, or announcements…" class="flex-1 px-3 py-3 outline-none text-sm">
+        <button class="bg-brand-600 text-white font-semibold px-5 py-3 hover:bg-brand-700">Search</button>
+      </form>
+
+      <div class="mt-6 flex flex-wrap gap-3">
+        <a href="<?= url('register.php') ?>" class="group inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-3 text-white font-semibold hover:bg-brand-700 shadow-lg shadow-brand-500/30 transition-transform hover:-translate-y-0.5">
           <i class="lucide lucide-rocket"></i> Get started
           <i class="lucide lucide-arrow-right transition group-hover:translate-x-1"></i>
         </a>
-        <a href="<?= url('login.php') ?>" class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3.5 text-slate-800 font-semibold hover:border-brand-400 hover:text-brand-700 transition">
+        <a href="<?= url('login.php') ?>" class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-slate-800 font-semibold hover:border-brand-400 hover:text-brand-700 transition">
           <i class="lucide lucide-log-in"></i> Sign in
         </a>
-        <a href="<?= url($user ? 'documents.php?new=1' : 'register.php') ?>" class="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-3.5 text-white font-semibold hover:bg-slate-800 transition">
+        <a href="<?= url($user ? 'documents.php?new=1' : 'register.php') ?>" class="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-white font-semibold hover:bg-slate-800 transition">
           <i class="lucide lucide-file-text"></i> Request documents
+        </a>
+        <a href="<?= url($user ? 'complaints.php' : 'register.php') ?>" class="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 px-5 py-3 font-semibold hover:bg-rose-100 transition">
+          <i class="lucide lucide-scale"></i> File a complaint
+        </a>
+        <a href="<?= url($user ? 'appointments.php' : 'register.php') ?>" class="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 px-5 py-3 font-semibold hover:bg-emerald-100 transition">
+          <i class="lucide lucide-calendar-check"></i> Book appointment
         </a>
       </div>
 
@@ -338,6 +404,100 @@ $user = current_user();
     <?php endif; ?>
   </div>
 </section>
+
+<?php if ($publicSearch !== ''): ?>
+<!-- SEARCH RESULTS -->
+<section id="search" class="py-16 bg-slate-50 border-y border-slate-200">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <h2 class="text-2xl sm:text-3xl font-black text-slate-900">Results for "<?= e($publicSearch) ?>"</h2>
+    <p class="mt-2 text-slate-600">Only approved listings are publicly visible.</p>
+    <?php if (!$searchResults): ?>
+      <div class="mt-6 rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-500">No results found.</div>
+    <?php else: ?>
+      <div class="mt-6 grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <?php foreach ($searchResults as $r): ?>
+          <article class="rounded-xl border border-slate-200 bg-white p-5">
+            <span class="text-xs px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 font-semibold uppercase"><?= e($r['kind']) ?></span>
+            <h3 class="mt-2 font-bold text-slate-900"><?= e($r['title']) ?></h3>
+            <p class="text-sm text-slate-600 mt-1 line-clamp-3"><?= e($r['detail']) ?></p>
+            <?php if (!empty($r['category'])): ?><div class="mt-2 text-xs text-slate-500">Category: <?= e($r['category']) ?></div><?php endif; ?>
+          </article>
+        <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
+    <p class="mt-6 text-sm"><a href="<?= url('login.php') ?>" class="text-brand-700 font-semibold hover:underline">Sign in</a> to message providers and book services.</p>
+  </div>
+</section>
+<?php endif; ?>
+
+<!-- APPROVED SKILLS & SERVICES -->
+<?php if ($approvedSkills): ?>
+<section id="services" class="py-20 lg:py-24 bg-white">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-10">
+      <div>
+        <span class="inline-block text-xs font-bold uppercase tracking-widest text-indigo-600">Community services</span>
+        <h2 class="mt-3 text-3xl sm:text-4xl font-black text-slate-900">Skilled neighbours, ready to help</h2>
+        <p class="mt-3 text-slate-600 max-w-xl">Browse approved skills and services offered by our residents.</p>
+      </div>
+      <a href="<?= url($user ? 'directory.php' : 'login.php') ?>" class="inline-flex items-center gap-2 text-indigo-700 font-semibold hover:underline">Browse all <i class="lucide lucide-arrow-right"></i></a>
+    </div>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <?php foreach ($approvedSkills as $s): ?>
+        <article class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden hover:shadow-lg transition">
+          <?php if (!empty($s['image_path'])): ?>
+            <img src="<?= e(upload_url($s['image_path'])) ?>" alt="" class="h-32 w-full object-cover">
+          <?php else: ?>
+            <div class="h-32 bg-gradient-to-br from-indigo-100 to-indigo-300 flex items-center justify-center text-indigo-700"><i class="lucide lucide-users-round text-4xl"></i></div>
+          <?php endif; ?>
+          <div class="p-5">
+            <div class="flex items-center gap-1 flex-wrap">
+              <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold uppercase"><?= e($s['post_type']) ?></span>
+              <?php if ($s['category']): ?><span class="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-700"><?= e($s['category'] === 'Others' ? ($s['custom_category'] ?: 'Other') : $s['category']) ?></span><?php endif; ?>
+            </div>
+            <h3 class="mt-2 font-bold text-slate-900"><?= e($s['title']) ?></h3>
+            <p class="mt-1 text-sm text-slate-600 line-clamp-3"><?= e($s['content']) ?></p>
+            <div class="mt-3 text-xs text-slate-500"><i class="lucide lucide-user"></i> <?= e($s['author']) ?></div>
+          </div>
+        </article>
+      <?php endforeach; ?>
+    </div>
+  </div>
+</section>
+<?php endif; ?>
+
+<!-- APPROVED BUSINESSES -->
+<?php if ($approvedBiz): ?>
+<section id="businesses" class="py-20 lg:py-24 bg-slate-50">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-10">
+      <div>
+        <span class="inline-block text-xs font-bold uppercase tracking-widest text-amber-600">Local businesses</span>
+        <h2 class="mt-3 text-3xl sm:text-4xl font-black text-slate-900">Featured businesses</h2>
+        <p class="mt-3 text-slate-600 max-w-xl">Approved shops and services in the barangay.</p>
+      </div>
+      <a href="<?= url($user ? 'business.php' : 'login.php') ?>" class="inline-flex items-center gap-2 text-amber-700 font-semibold hover:underline">Browse all <i class="lucide lucide-arrow-right"></i></a>
+    </div>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <?php foreach ($approvedBiz as $b): ?>
+        <article class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden hover:shadow-lg transition">
+          <?php if (!empty($b['image_path'])): ?>
+            <img src="<?= e(upload_url($b['image_path'])) ?>" alt="" class="h-32 w-full object-cover">
+          <?php else: ?>
+            <div class="h-32 bg-gradient-to-br from-amber-100 to-orange-300 flex items-center justify-center text-amber-700"><i class="lucide lucide-store text-4xl"></i></div>
+          <?php endif; ?>
+          <div class="p-5">
+            <?php if ($b['category']): ?><span class="text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold uppercase"><?= e($b['category']) ?></span><?php endif; ?>
+            <h3 class="mt-2 font-bold text-slate-900"><?= e($b['business_name']) ?></h3>
+            <p class="mt-1 text-sm text-slate-600 line-clamp-3"><?= e($b['description']) ?></p>
+            <div class="mt-3 text-xs text-slate-500"><i class="lucide lucide-user"></i> <?= e($b['owner']) ?></div>
+          </div>
+        </article>
+      <?php endforeach; ?>
+    </div>
+  </div>
+</section>
+<?php endif; ?>
 
 <!-- ABOUT -->
 <section id="about" class="py-20 lg:py-28 bg-gradient-to-br from-slate-50 via-white to-brand-50/40">

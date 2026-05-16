@@ -25,6 +25,12 @@ function current_user(): ?array
         unset($_SESSION['user_id']);
         return null;
     }
+    // Block sign-in for residents that aren't fully approved yet
+    if ($row['role'] === 'resident' && ($row['account_status'] ?? 'approved') !== 'approved') {
+        unset($_SESSION['user_id']);
+        $_SESSION['_pending_account'] = $row;
+        return null;
+    }
     $user = $row;
     return $user;
 }
@@ -56,26 +62,52 @@ function require_role(string|array $roles): array
     return $u;
 }
 
-function attempt_login(string $username, string $password): bool
+/**
+ * Login by EMAIL (primary) or USERNAME (admin/legacy).
+ * Returns 'ok' | 'invalid' | 'pending' | 'rejected' | 'suspended'
+ */
+function attempt_login(string $identifier, string $password): string
 {
-    $stmt = db()->prepare('SELECT * FROM users WHERE username = :u AND status = "active" LIMIT 1');
-    $stmt->execute([':u' => $username]);
+    $identifier = trim($identifier);
+    $stmt = db()->prepare(
+        'SELECT * FROM users
+          WHERE (email = :id OR username = :id)
+          LIMIT 1'
+    );
+    $stmt->execute([':id' => $identifier]);
     $u = $stmt->fetch();
-    if (!$u) return false;
-    if (!password_verify($password, $u['password_hash'])) return false;
-    // Re-hash if needed (e.g. algorithm upgrades)
+    if (!$u) return 'invalid';
+    if (!password_verify($password, $u['password_hash'])) return 'invalid';
+
+    if ($u['status'] !== 'active') return 'suspended';
+
+    // Residents must complete the sequential approval workflow.
+    if ($u['role'] === 'resident') {
+        $st = $u['account_status'] ?? 'approved';
+        if ($st === 'rejected')               return 'rejected';
+        if ($st !== 'approved' && $st !== '') return 'pending';
+    }
+
     if (password_needs_rehash($u['password_hash'], PASSWORD_DEFAULT)) {
         $newHash = password_hash($password, PASSWORD_DEFAULT);
-        $upd = db()->prepare('UPDATE users SET password_hash = :h WHERE id = :id');
-        $upd->execute([':h' => $newHash, ':id' => $u['id']]);
+        db()->prepare('UPDATE users SET password_hash = :h WHERE id = :id')
+            ->execute([':h' => $newHash, ':id' => $u['id']]);
     }
+
+    db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = :id')
+        ->execute([':id' => $u['id']]);
+
     session_regenerate_id(true);
     $_SESSION['user_id'] = (int)$u['id'];
-    return true;
+    audit_log((int)$u['id'], 'login', 'user', (int)$u['id']);
+    return 'ok';
 }
 
 function logout(): void
 {
+    if (!empty($_SESSION['user_id'])) {
+        audit_log((int)$_SESSION['user_id'], 'logout', 'user', (int)$_SESSION['user_id']);
+    }
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $p = session_get_cookie_params();
@@ -84,3 +116,18 @@ function logout(): void
     }
     session_destroy();
 }
+
+/** Idle session timeout (30 min). Call from each page. */
+function enforce_session_timeout(int $maxIdleSec = 1800): void
+{
+    if (!empty($_SESSION['user_id'])) {
+        $last = $_SESSION['_last_seen'] ?? time();
+        if ((time() - $last) > $maxIdleSec) {
+            logout();
+            flash('error', 'You have been signed out due to inactivity.');
+            redirect('login.php');
+        }
+        $_SESSION['_last_seen'] = time();
+    }
+}
+enforce_session_timeout();
