@@ -17,17 +17,18 @@ $pdo = db();
 
 $hash = password_hash(DEFAULT_ADMIN_PASS, PASSWORD_DEFAULT);
 $stmt = $pdo->prepare(
-    'INSERT INTO users (username, password_hash, full_name, email, role, status)
-     VALUES (:u, :h, :n, :e, "admin", "active")
-     ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), status = "active"'
+    'INSERT INTO users (username, password_hash, first_name, last_name, full_name, email, role, status, account_status)
+     VALUES (:u, :h, :fn, :ln, :nm, :e, "admin", "active", "approved")
+     ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), status = "active", account_status = "approved"'
 );
 $stmt->execute([
-    ':u' => DEFAULT_ADMIN_USER,
-    ':h' => $hash,
-    ':n' => 'System Administrator',
-    ':e' => 'admin@panipone.local',
+    ':u'  => DEFAULT_ADMIN_USER,
+    ':h'  => $hash,
+    ':fn' => 'System',
+    ':ln' => 'Administrator',
+    ':nm' => 'System Administrator',
+    ':e'  => 'admin@panipone.local',
 ]);
-
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -40,6 +41,7 @@ $stmt->execute([
     <h1 class="text-2xl font-bold text-blue-700">PanipOne setup complete</h1>
     <p class="mt-2 text-slate-600">The default administrator account is ready:</p>
     <div class="mt-4 rounded-lg bg-slate-100 p-4 font-mono text-sm">
+        <div><strong>Email:</strong> admin@panipone.local</div>
         <div><strong>Username:</strong> admin</div>
         <div><strong>Password:</strong> admin123</div>
     </div>

@@ -33,8 +33,11 @@ In XAMPP Control Panel, start **Apache** and **MySQL**.
 This creates the `panipone` database and all tables.
 
 > **Already imported an earlier version?** Run
-> `database/migrate_v2_messaging.sql` in phpMyAdmin to add the new
-> `messages`, `directory_reviews` tables and the `users.bio` column.
+> `database/migrate_v2_messaging.sql` (for v2) and then
+> `database/migrate_v3_bms.sql` (for the Barangay Management System
+> upgrade — adds the complaints, blotter, mediation, hearing, appointments,
+> audit logs and ratings_reviews tables and extends users / directory_posts /
+> business_listings / document_requests with the new fields).
 
 ### 1.4 Configure database credentials (optional)
 
@@ -145,7 +148,40 @@ panipone_v1/
 
 ---
 
-## 4. Features at a glance
+## 4. Barangay Management System (v3) — what's included
+
+In addition to the original PanipOne features, this release adds the full
+Barangay Management System modules described in the project brief:
+
+- **Resident Information Management** — separate name fields, address
+  dropdowns (Province → City → Barangay → Purok), senior / PWD / solo-parent
+  tagging, household tracking, soft delete.
+- **Sequential approval workflow** — Resident accounts and Local Directory /
+  Business listings require Secretary → Kagawad → Captain approval before
+  becoming usable / public.
+- **Certificate Processing** — Barangay Clearance, Certificate of Indigency,
+  Certificate of Residency, Business Clearance, QR-style tracking codes,
+  pickup date / time / required items.
+- **Complaints & Blotter** — File complaints (10 standard categories +
+  Others), upload evidence (JPG/PNG/PDF), mediation & hearing schedules,
+  auto-generated blotter records, full status lifecycle.
+- **Appointments** — Online booking, queue management, approval workflow,
+  SMS / Email / in-system notifications.
+- **Business Permit Monitoring** — Permit number, status, issue / expiry,
+  inspection scheduling, approval workflow.
+- **Analytics** — Chart.js bar / line / area / pie / doughnut charts:
+  population, gender, age, growth trends, monthly requests, blotter, services,
+  businesses, appointment trends, CSV + printable PDF export.
+- **RBAC + Audit logs** — Every meaningful action is recorded in
+  `audit_logs` with user, IP and user agent.
+- **Strong-password policy** — 8+ chars with upper / lower / digit / special;
+  hashed with `password_hash()`.
+- **Philippine phone validation** — `09XXXXXXXXX` or `+639XXXXXXXXX`.
+- **Bootstrap 5 + jQuery + Chart.js + Tailwind** — modern responsive UI,
+  toasts, real-time validation, show/hide password toggles.
+- **Session timeout (30 min idle)** and CSRF tokens on every form.
+
+## 5. Features at a glance
 
 - 🎨 **Professional blue-themed UI** built with Tailwind (CDN) + Lucide icons.
 - 📱 **Fully responsive** — sidebar collapses to a slide-over on mobile.

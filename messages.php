@@ -12,7 +12,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $recipientId = (int)($_POST['recipient_id'] ?? 0);
         $subject = trim($_POST['subject'] ?? '');
         $body = trim($_POST['body'] ?? '');
-        $relatedType = in_array($_POST['related_type'] ?? '', ['directory','business','general'], true) ? $_POST['related_type'] : 'general';
+        $relatedType = in_array($_POST['related_type'] ?? '', ['directory','business','general','complaint','appointment'], true) ? $_POST['related_type'] : 'general';
         $relatedId = (int)($_POST['related_id'] ?? 0) ?: null;
         $parentId  = (int)($_POST['parent_id'] ?? 0) ?: null;
 

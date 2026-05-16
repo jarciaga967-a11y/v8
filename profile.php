@@ -3,45 +3,66 @@ require_once __DIR__ . '/includes/auth.php';
 $user = require_login();
 $pdo = db();
 $pageTitle = 'My Profile';
+$addressData = address_data();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
     $action = $_POST['action'] ?? '';
 
     if ($action === 'update') {
-        $full = trim($_POST['full_name'] ?? '');
-        $email = trim($_POST['email'] ?? '');
-        $phone = trim($_POST['phone'] ?? '');
-        $addr = trim($_POST['address'] ?? '');
-        $bio = trim($_POST['bio'] ?? '');
-        $birth = $_POST['birthdate'] ?? '';
+        $first  = trim($_POST['first_name']  ?? '');
+        $middle = trim($_POST['middle_name'] ?? '');
+        $last   = trim($_POST['last_name']   ?? '');
+        $suffix = trim($_POST['suffix']      ?? '');
+        $email  = trim($_POST['email'] ?? '');
+        $phoneRaw = trim($_POST['phone'] ?? '');
+        $province = trim($_POST['province'] ?? '');
+        $city     = trim($_POST['city']     ?? '');
+        $barangay = trim($_POST['barangay'] ?? '');
+        $purok    = trim($_POST['purok']    ?? '');
+        $addr   = trim($_POST['address'] ?? '');
+        $bio    = trim($_POST['bio'] ?? '');
+        $birth  = $_POST['birthdate'] ?? '';
         $gender = $_POST['gender'] ?? '';
 
-        if ($full === '') {
-            flash('error','Full name is required.');
-            redirect('profile.php');
-        }
-        if ($email && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            flash('error','Email is not valid.');
+        $errors = [];
+        if ($first === '') $errors[] = 'First name is required.';
+        if ($last  === '') $errors[] = 'Last name is required.';
+        if ($email && !filter_var($email, FILTER_VALIDATE_EMAIL)) $errors[] = 'Email is not valid.';
+        $phone = $phoneRaw === '' ? null : valid_ph_phone($phoneRaw);
+        if ($phoneRaw !== '' && !$phone) $errors[] = 'Phone must be a valid Philippine number.';
+
+        if ($errors) {
+            flash('error', implode(' ', $errors));
             redirect('profile.php');
         }
 
         try { $img = handle_upload('profile_image', 'profiles', ALLOWED_IMG); }
         catch (RuntimeException $e) { flash('error',$e->getMessage()); redirect('profile.php'); }
 
-        $sql = 'UPDATE users SET full_name = :n, email = :e, phone = :p, address = :a, bio = :bio, birthdate = :b, gender = :g';
+        $fullName = build_full_name($first, $middle, $last, $suffix);
+
+        $sql = 'UPDATE users SET
+                  first_name = :fn, middle_name = :mn, last_name = :ln, suffix = :sf,
+                  full_name = :nm, email = :e, phone = :p, address = :a,
+                  province = :pr, city = :ci, barangay = :br, purok = :pu,
+                  bio = :bio, birthdate = :b, gender = :g';
         $params = [
-            ':n'=>$full, ':e'=>$email ?: null, ':p'=>$phone ?: null,
-            ':a'=>$addr ?: null, ':bio'=>$bio ?: null, ':b'=>$birth ?: null,
+            ':fn'=>$first, ':mn'=>$middle ?: null, ':ln'=>$last, ':sf'=>$suffix ?: null,
+            ':nm'=>$fullName,
+            ':e'=>$email ?: null, ':p'=>$phone,
+            ':a'=>$addr ?: null,
+            ':pr'=>$province ?: null, ':ci'=>$city ?: null,
+            ':br'=>$barangay ?: null, ':pu'=>$purok ?: null,
+            ':bio'=>$bio ?: null, ':b'=>$birth ?: null,
             ':g'=>in_array($gender,['male','female','other'],true) ? $gender : null,
             ':id'=>$user['id']
         ];
-        if ($img) {
-            $sql .= ', profile_image = :img';
-            $params[':img'] = $img;
-        }
+        if ($img) { $sql .= ', profile_image = :img'; $params[':img'] = $img; }
         $sql .= ' WHERE id = :id';
         $pdo->prepare($sql)->execute($params);
+
+        audit_log((int)$user['id'], 'profile_update', 'user', (int)$user['id']);
         flash('success','Profile updated.');
         redirect('profile.php');
     }
@@ -53,14 +74,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!password_verify($current, $user['password_hash'])) {
             flash('error','Current password is incorrect.');
-        } elseif (strlen($new) < 6) {
-            flash('error','New password must be at least 6 characters.');
         } elseif ($new !== $confirm) {
             flash('error','New passwords do not match.');
+        } elseif ($problems = password_problems($new)) {
+            flash('error','Password requirements not met: ' . implode(' ', $problems));
         } else {
             $hash = password_hash($new, PASSWORD_DEFAULT);
             $pdo->prepare('UPDATE users SET password_hash = :h WHERE id = :id')
                 ->execute([':h'=>$hash, ':id'=>$user['id']]);
+            audit_log((int)$user['id'], 'password_change', 'user', (int)$user['id']);
             flash('success','Password changed.');
         }
         redirect('profile.php');
@@ -86,10 +108,11 @@ include __DIR__ . '/includes/header.php';
       <div class="text-xs text-slate-400 mt-1">Member since <?= format_date($user['created_at']) ?></div>
     </div>
     <dl class="mt-6 space-y-3 text-sm">
-      <div class="flex justify-between gap-2"><dt class="text-slate-500">Username</dt><dd class="font-medium text-slate-800"><?= e($user['username']) ?></dd></div>
       <?php if ($user['email']): ?><div class="flex justify-between gap-2"><dt class="text-slate-500">Email</dt><dd class="text-slate-800"><?= e($user['email']) ?></dd></div><?php endif; ?>
       <?php if ($user['phone']): ?><div class="flex justify-between gap-2"><dt class="text-slate-500">Phone</dt><dd class="text-slate-800"><?= e($user['phone']) ?></dd></div><?php endif; ?>
       <?php if ($user['address']): ?><div class="flex justify-between gap-2"><dt class="text-slate-500">Address</dt><dd class="text-slate-800 text-right"><?= e($user['address']) ?></dd></div><?php endif; ?>
+      <?php $loc = array_filter([$user['purok'] ?? '', $user['barangay'] ?? '', $user['city'] ?? '', $user['province'] ?? '']); ?>
+      <?php if ($loc): ?><div class="flex justify-between gap-2"><dt class="text-slate-500">Location</dt><dd class="text-slate-800 text-right text-xs"><?= e(implode(', ', $loc)) ?></dd></div><?php endif; ?>
       <?php if ($user['birthdate']): ?><div class="flex justify-between gap-2"><dt class="text-slate-500">Birthdate</dt><dd class="text-slate-800"><?= format_date($user['birthdate']) ?></dd></div><?php endif; ?>
     </dl>
   </div>
@@ -101,9 +124,26 @@ include __DIR__ . '/includes/header.php';
       <input type="hidden" name="action" value="update">
       <h3 class="font-bold text-slate-900">Edit profile</h3>
       <div class="grid sm:grid-cols-2 gap-4">
-        <div class="sm:col-span-2">
-          <label class="block text-sm font-medium text-slate-700 mb-1">Full name *</label>
-          <input name="full_name" value="<?= e($user['full_name']) ?>" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">First name <span class="text-red-600">*</span></label>
+          <input name="first_name" value="<?= e($user['first_name'] ?? '') ?>" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Middle name</label>
+          <input name="middle_name" value="<?= e($user['middle_name'] ?? '') ?>" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Last name <span class="text-red-600">*</span></label>
+          <input name="last_name" value="<?= e($user['last_name'] ?? '') ?>" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Suffix</label>
+          <select name="suffix" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+            <option value="">— none —</option>
+            <?php foreach (['Jr.','Sr.','II','III','IV','V'] as $sf): ?>
+              <option value="<?= e($sf) ?>" <?= ($user['suffix'] ?? '')===$sf?'selected':'' ?>><?= e($sf) ?></option>
+            <?php endforeach; ?>
+          </select>
         </div>
         <div>
           <label class="block text-sm font-medium text-slate-700 mb-1">Email</label>
@@ -111,10 +151,33 @@ include __DIR__ . '/includes/header.php';
         </div>
         <div>
           <label class="block text-sm font-medium text-slate-700 mb-1">Phone</label>
-          <input name="phone" value="<?= e($user['phone']) ?>" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+          <input name="phone" value="<?= e($user['phone']) ?>" pattern="^(09\d{9}|\+639\d{9})$" class="w-full px-3 py-2 rounded-lg border border-slate-300" placeholder="09XXXXXXXXX">
         </div>
+
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Province</label>
+          <select id="pProv" name="province" class="w-full px-3 py-2 rounded-lg border border-slate-300">
+            <option value="">— select —</option>
+            <?php foreach (array_keys($addressData) as $prov): ?>
+              <option value="<?= e($prov) ?>" <?= ($user['province'] ?? '')===$prov?'selected':'' ?>><?= e($prov) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">City / Municipality</label>
+          <select id="pCity" name="city" class="w-full px-3 py-2 rounded-lg border border-slate-300"></select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Barangay</label>
+          <select id="pBrgy" name="barangay" class="w-full px-3 py-2 rounded-lg border border-slate-300"></select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Purok</label>
+          <select id="pPurok" name="purok" class="w-full px-3 py-2 rounded-lg border border-slate-300"></select>
+        </div>
+
         <div class="sm:col-span-2">
-          <label class="block text-sm font-medium text-slate-700 mb-1">Address</label>
+          <label class="block text-sm font-medium text-slate-700 mb-1">House No. / Street / Sitio</label>
           <input name="address" value="<?= e($user['address']) ?>" class="w-full px-3 py-2 rounded-lg border border-slate-300">
         </div>
         <div class="sm:col-span-2">
@@ -148,17 +211,18 @@ include __DIR__ . '/includes/header.php';
       <?= csrf_field() ?>
       <input type="hidden" name="action" value="change_password">
       <h3 class="font-bold text-slate-900">Change password</h3>
+      <p class="text-xs text-slate-500">Must include uppercase, lowercase, number, special character; 8+ chars.</p>
       <div class="grid sm:grid-cols-3 gap-4">
         <div>
-          <label class="block text-sm font-medium text-slate-700 mb-1">Current password</label>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Current password <span class="text-red-600">*</span></label>
           <input name="current_password" type="password" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
         </div>
         <div>
-          <label class="block text-sm font-medium text-slate-700 mb-1">New password</label>
+          <label class="block text-sm font-medium text-slate-700 mb-1">New password <span class="text-red-600">*</span></label>
           <input name="new_password" type="password" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
         </div>
         <div>
-          <label class="block text-sm font-medium text-slate-700 mb-1">Confirm new password</label>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Confirm new password <span class="text-red-600">*</span></label>
           <input name="new_password_confirm" type="password" required class="w-full px-3 py-2 rounded-lg border border-slate-300">
         </div>
       </div>
@@ -168,5 +232,35 @@ include __DIR__ . '/includes/header.php';
     </form>
   </div>
 </div>
+
+<script>
+const ADDRESS_DATA = <?= json_encode($addressData) ?>;
+const preset = {
+  province: <?= json_encode($user['province'] ?? '') ?>,
+  city:     <?= json_encode($user['city']     ?? '') ?>,
+  barangay: <?= json_encode($user['barangay'] ?? '') ?>,
+  purok:    <?= json_encode($user['purok']    ?? '') ?>,
+};
+function fill(sel, opts, placeholder, selected) {
+  sel.innerHTML = '<option value="">' + placeholder + '</option>';
+  opts.forEach(o => {
+    const opt = document.createElement('option');
+    opt.value = o; opt.textContent = o;
+    if (o === selected) opt.selected = true;
+    sel.appendChild(opt);
+  });
+}
+const prov = document.getElementById('pProv'),
+      city = document.getElementById('pCity'),
+      brgy = document.getElementById('pBrgy'),
+      purok= document.getElementById('pPurok');
+function onProv(){ const p = prov.value; const c = p && ADDRESS_DATA[p] ? Object.keys(ADDRESS_DATA[p]) : []; fill(city, c, '— select city —', preset.city); preset.city=''; onCity(); }
+function onCity(){ const p=prov.value,c=city.value; const b=(p&&c&&ADDRESS_DATA[p]&&ADDRESS_DATA[p][c])?Object.keys(ADDRESS_DATA[p][c]):[]; fill(brgy,b,'— select barangay —', preset.barangay); preset.barangay=''; onBrgy(); }
+function onBrgy(){ const p=prov.value,c=city.value,b=brgy.value; const pk=(p&&c&&b&&ADDRESS_DATA[p]&&ADDRESS_DATA[p][c]&&ADDRESS_DATA[p][c][b])?ADDRESS_DATA[p][c][b]:[]; fill(purok,pk,'— select purok —', preset.purok); preset.purok=''; }
+prov.addEventListener('change', onProv);
+city.addEventListener('change', onCity);
+brgy.addEventListener('change', onBrgy);
+onProv();
+</script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>
